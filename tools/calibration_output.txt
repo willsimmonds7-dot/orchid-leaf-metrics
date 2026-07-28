@@ -1,0 +1,91 @@
+Output of `npx tsx tools/calibrate_quality.ts img/IMG_237{1,2,3}.jpeg`, run
+2026-07-28 against the shipping app/src/quality/qualityGate.ts.
+
+Kept in the repository because the thresholds in qualityGate.ts and the numbers
+in CAPTURE_PROTOCOL.md are quoted from this table. Without it the doc figures
+are unattributable, and re-deriving them means finding the original three
+greenhouse frames again. Re-run the calibrator and replace this file whenever
+the metrics change; a table that no longer matches the code is worse than none.
+
+All three frames are 4284x5712. Degradation is applied at native resolution.
+
+frame     variant                       blur  highlight   centre  coverage
+IMG_2371  as shot                      993.1     0.0273    0.528     0.480
+IMG_2371  defocus sigma=w/1000          32.1     0.0248    0.528     0.479
+IMG_2371  defocus sigma=w/500            5.1     0.0213    0.529     0.478
+IMG_2371  defocus sigma=w/250            2.2     0.0147    0.532     0.475
+IMG_2371  overexposed x1.6            1257.1     0.3617    0.505     0.469
+IMG_2371  rolled w/3                   999.0     0.0273    0.423     0.479
+IMG_2372  as shot                      825.7     0.0353    0.386     0.493
+IMG_2372  defocus sigma=w/1000          34.6     0.0334    0.385     0.492
+IMG_2372  defocus sigma=w/500            5.5     0.0297    0.382     0.490
+IMG_2372  defocus sigma=w/250            2.3     0.0184    0.373     0.488
+IMG_2372  overexposed x1.6            1235.0     0.3809    0.514     0.543
+IMG_2372  rolled w/3                   834.0     0.0354    0.578     0.493
+IMG_2373  as shot                     1112.9     0.0133    0.476     0.527
+IMG_2373  defocus sigma=w/1000          39.7     0.0100    0.473     0.525
+IMG_2373  defocus sigma=w/500            5.7     0.0072    0.468     0.522
+IMG_2373  defocus sigma=w/250            2.3     0.0027    0.462     0.517
+IMG_2373  overexposed x1.6            1365.8     0.4030    0.477     0.476
+IMG_2373  rolled w/3                  1121.1     0.0133    0.382     0.527
+
+working width         1024
+sharp blur      min   825.7
+sigma=w/1000    max   39.7
+sigma=w/500     max    5.7
+sigma=w/250     max    2.3
+sharp highlight max   0.0353
+glare highlight min   0.3617
+sharp centre    min   0.386
+rolled centre   range 0.382 - 0.578
+
+current blurReject    120
+  margin below softest sharp   6.88x
+  margin above worst sigma/500 21.05x
+
+Three things in this table are easy to read past and matter:
+
+  * Overexposure RAISES blurScore. The blown frames score 1235-1366 against
+    826-1113 as shot, because clipping manufactures hard edges. A gate that
+    checked blur alone would rate a badly blown capture as the best of the set.
+
+  * centreOccupancy barely moves under a w/3 roll: -0.105, +0.192, -0.094.
+    It moves in both directions and never approaches the 0.25 reject line. In a
+    canopy this dense every part of the frame is leaf, so this metric detects
+    framing a path or bare substrate and nothing finer.
+
+  * The gap between as-shot and w/1000 is a factor of 24 to 31, and between
+    w/1000 and w/500 another factor of 6 to 7. blurScore is steeply non-linear
+    in defocus, so a threshold anywhere in the two-order-of-magnitude gap
+    behaves the same. 120 is not a tuned value and should not be treated as one.
+
+Why the degradation is applied before the resample, measured
+------------------------------------------------------------
+
+Output of the same script with `--order-probe`, same three frames, same day.
+
+A real camera defocuses on the sensor. Applying the same sigma = width/1000 rule
+to a frame already reduced to the 1024 px working width looks like the same
+experiment and is not:
+
+  frame     sigma     native-first  resample-first    ratio
+  IMG_2371  w/1000            32.1            14.6     2.2x
+  IMG_2372  w/1000            34.6            16.0     2.2x
+  IMG_2373  w/1000            39.7            17.6     2.3x
+  IMG_2371  w/500              5.1             4.2     1.2x
+  IMG_2372  w/500              5.5             4.5     1.2x
+  IMG_2373  w/500              5.7             4.7     1.2x
+  IMG_2371  w/250              2.2             2.0     1.1x
+  IMG_2372  w/250              2.3             2.1     1.1x
+  IMG_2373  w/250              2.3             2.1     1.1x
+
+The error is largest at the mildest defocus, which is precisely the case that
+fixes the threshold, and has almost vanished by w/250 where the frame is
+unusable regardless. Reading the resample-first column as though it were real
+makes the sharp-to-marginal gap look about twice as wide as it is, which invites
+a threshold high enough to reject frames a grower would call fine.
+
+The native-first column is computed by a different code path from the main table
+above (blurScore directly, rather than through computeMetrics) and agrees with it
+to the last digit on all nine cells, which is a second confirmation that the main
+table is measured rather than remembered.

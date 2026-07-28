@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <!--
+      viewport-fit=cover plus the safe-area padding in main.css: the capture
+      screen draws a full-bleed camera preview, and without cover the preview
+      stops above the home indicator on an iPhone and the frame the grower sees
+      is not the frame the sensor is taking.
+
+      user-scalable=no is deliberate and is the one accessibility trade this app
+      makes knowingly. The measure screen reads taps in image coordinates; a
+      pinch-zoomed page shifts the visual viewport underneath those coordinates,
+      so a grower who accidentally zooms would place leaf tips somewhere other
+      than where they touched, and nothing on screen would say so. Text size is
+      set in rem and respects the OS text-size setting, which is the part that
+      matters most here.
+    -->
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no"
+    />
+    <meta name="theme-color" content="#1f6b3a" />
+    <!-- iOS ignores the manifest's display mode; this is what makes an
+         added-to-home-screen launch open without Safari chrome. -->
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Orchid" />
+    <link rel="apple-touch-icon" href="/icon-192.png" />
+    <title>Orchid Leaf Metrics</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

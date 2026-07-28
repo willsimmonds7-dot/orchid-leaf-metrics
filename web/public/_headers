@@ -1,0 +1,26 @@
+# Production headers, matching the `server` and `preview` blocks in
+# vite.config.ts. The two must agree or a bug appears in one and not the other.
+#
+# Cross-origin isolation is NOT required by the SAHPool OPFS VFS — that is the
+# whole reason it was chosen over the plain `opfs` VFS, which is. It is set
+# anyway because Safari has historically been inconsistent about which OPFS
+# APIs it exposes outside an isolated context, and being isolated costs this app
+# nothing: it loads no cross-origin subresources, and Supabase is reached by
+# fetch, which is unaffected.
+#
+# Read by both Netlify and Cloudflare Pages from the publish directory.
+/*
+  Cross-Origin-Opener-Policy: same-origin
+  Cross-Origin-Embedder-Policy: require-corp
+
+# The wasm binary and the hashed bundles are immutable — the filename changes
+# when the contents do. The service worker and the entry HTML are not, and a
+# cached sw.js is how a PWA pins itself to an old build forever.
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+
+/sw.js
+  Cache-Control: no-cache
+
+/index.html
+  Cache-Control: no-cache

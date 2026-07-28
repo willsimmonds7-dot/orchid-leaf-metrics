@@ -1,0 +1,33 @@
+{
+  "expo": {
+    "name": "Orchid Leaf Metrics",
+    "slug": "orchid-leaf-metrics",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "newArchEnabled": false,
+    "assetBundlePatterns": ["**/*"],
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "nl.adinnovations.orchidleafmetrics",
+      "infoPlist": {
+        "NSCameraUsageDescription": "Used to photograph orchids for leaf measurement.",
+        "NSMotionUsageDescription": "Device tilt is recorded so measurements can be corrected for camera angle.",
+        "NSPhotoLibraryAddUsageDescription": "Optionally saves captured measurement photos."
+      }
+    },
+    "android": {
+      "package": "nl.adinnovations.orchidleafmetrics",
+      "permissions": ["CAMERA"]
+    },
+    "plugins": [
+      "expo-router",
+      "expo-secure-store",
+      [
+        "expo-camera",
+        { "cameraPermission": "Used to photograph orchids for leaf measurement." }
+      ]
+    ],
+    "experiments": { "typedRoutes": true }
+  }
+}

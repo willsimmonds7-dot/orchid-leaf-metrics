@@ -1,0 +1,26 @@
+# Dependencies. Lockfiles are committed; the trees they describe are not.
+node_modules/
+
+# Build output. `web/dist` is what Cloudflare Pages publishes, and it builds it
+# itself from source on every deploy. Committing it would mean a stale dist
+# could be deployed by a build that failed, silently, and looked fine.
+web/dist/
+prototype/__pycache__/
+tools/__pycache__/
+__pycache__/
+*.pyc
+
+# Secrets. `.env.example` IS committed — it is the list of what has to be set,
+# and a fresh checkout with no list is a fresh checkout that cannot be built.
+# The filled-in copies never are.
+.env
+.env.local
+.env.*.local
+
+# macOS
+.DS_Store
+
+# Editor
+.vscode/
+.idea/
+*.swp

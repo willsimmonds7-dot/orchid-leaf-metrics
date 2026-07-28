@@ -1,0 +1,8 @@
+{
+  "name": "orchid-pg-harness",
+  "private": true,
+  "type": "module",
+  "description": "Runs supabase/migrations against a real Postgres (PGlite) rather than parsing them.",
+  "scripts": { "test": "node --test" },
+  "dependencies": { "@electric-sql/pglite": "0.2.17" }
+}

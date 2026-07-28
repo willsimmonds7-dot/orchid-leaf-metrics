@@ -1,0 +1,369 @@
+/*
+ * The palette and the handful of primitives the five screens share.
+ *
+ * Ported from the React Native StyleSheets rather than redesigned. The colours
+ * are the same hex values, and that is on purpose: the amber and red are not
+ * decoration, they are the two states a grower has to be able to read at arm's
+ * length in a greenhouse — "this frame is marginal" and "this frame is
+ * unusable" — and changing them during a platform port would quietly change
+ * how legible the one signal the app exists to give actually is.
+ *
+ * Three things here are about the browser specifically, not about style:
+ *
+ *   `overscroll-behavior: none` stops pull-to-refresh. On the capture and
+ *   measure screens a downward drag is a mis-aimed tap, and reloading the page
+ *   mid-round would drop the in-memory handoff between them.
+ *
+ *   `touch-action: manipulation` removes the 300 ms click delay that Safari
+ *   still applies where it cannot rule out a double-tap zoom. On the measure
+ *   screen that delay is the difference between tapping a leaf tip and
+ *   wondering whether the tap registered.
+ *
+ *   `100dvh`, not `100vh`. On iOS `100vh` is the viewport with the URL bar
+ *   hidden, which is taller than what is actually visible, so a `100vh` camera
+ *   screen puts the shutter under the browser chrome. `dvh` tracks the real
+ *   box. Where it matters the element also gets a `100vh` line first, so a
+ *   browser without `dvh` gets something usable rather than nothing.
+ */
+
+:root {
+  --green: #1f6b3a;
+  --green-dark: #17532d;
+  --green-pale: #f4faf5;
+  --green-tint: #eef4ee;
+
+  --bg: #f6f7f5;
+  --card: #ffffff;
+  --line: #e2e6e0;
+  --line-soft: #eef0ec;
+
+  --ink: #22331f;
+  --muted: #5c6b5c;
+  --hint: #6b786a;
+  --faint: #8b968a;
+  --placeholder: #9aa39a;
+
+  --warn-line: #e7cf9a;
+  --warn-bg: #fdf9f0;
+  --warn-ink: #8a6416;
+  --warn-ink-soft: #9a6a1d;
+  --warn-bright: #e7b64a;
+  --warn-bright-soft: #f0c669;
+
+  --bad: #e06a5a;
+  --bad-soft: #f09384;
+  --bad-ink: #8a3a2c;
+
+  --disabled: #b6c4b8;
+  --disabled-strong: #a9bdae;
+
+  /* Read once here so screens can compose with them without repeating env(). */
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  background: var(--bg);
+  color: var(--ink);
+  font-family:
+    -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  font-size: 15px;
+  line-height: 1.45;
+  overscroll-behavior: none;
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  border: none;
+  background: none;
+  padding: 0;
+  touch-action: manipulation;
+}
+
+button:disabled {
+  cursor: default;
+}
+
+input {
+  font: inherit;
+  color: inherit;
+}
+
+input::placeholder {
+  color: var(--placeholder);
+}
+
+/* --------------------------------------------------------------- app shell */
+
+.app {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  height: 100dvh;
+}
+
+.appbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 0 0 auto;
+  padding: 10px 14px;
+  padding-top: calc(10px + var(--safe-top));
+  background: var(--card);
+  border-bottom: 1px solid var(--line);
+}
+
+.appbar h1 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.appbar .back {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--green);
+  /* Deliberately generous: a gloved thumb in a greenhouse, not a mouse. */
+  padding: 6px 4px;
+  margin: -6px -4px;
+}
+
+.appmain {
+  flex: 1 1 auto;
+  min-height: 0;
+  position: relative;
+}
+
+/* Screens that scroll. The camera and measure screens do not use this. */
+.scroll {
+  height: 100%;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 16px;
+  padding-bottom: calc(48px + var(--safe-bottom));
+}
+
+.centre {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 32px;
+}
+
+/* ---------------------------------------------------------------- controls */
+
+.btn-primary {
+  display: block;
+  width: 100%;
+  background: var(--green);
+  color: #fff;
+  border-radius: 10px;
+  padding: 15px 16px;
+  font-size: 16px;
+  font-weight: 600;
+  text-align: center;
+}
+
+.btn-primary:disabled {
+  background: var(--disabled);
+}
+
+.btn-secondary {
+  border: 1px solid var(--green);
+  border-radius: 10px;
+  padding: 12px 20px;
+  color: var(--green);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.btn-ghost {
+  color: var(--green);
+  font-size: 14px;
+  font-weight: 600;
+  padding: 10px 4px;
+}
+
+.btn-ghost:disabled {
+  color: var(--faint);
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-top: 12px;
+}
+
+/* ------------------------------------------------------------------- cards */
+
+.card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 14px;
+  margin-bottom: 12px;
+}
+
+.card.warn {
+  border-color: var(--warn-line);
+  background: var(--warn-bg);
+}
+
+.card h2 {
+  margin: 0 0 5px;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.card.warn h2 {
+  color: var(--warn-ink);
+}
+
+.card p {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 20px;
+  color: var(--muted);
+}
+
+.card .card-action {
+  margin-top: 10px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--green);
+}
+
+/* ------------------------------------------------------------------ typing */
+
+.section {
+  font-size: 13px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  color: var(--muted);
+  margin: 20px 0 8px;
+}
+
+.help {
+  font-size: 12.5px;
+  line-height: 18px;
+  color: var(--hint);
+  margin: 6px 0 0;
+}
+
+.foot {
+  font-size: 12.5px;
+  color: var(--faint);
+  margin: 4px 0 8px;
+}
+
+.note {
+  font-size: 12.5px;
+  line-height: 18px;
+  color: var(--faint);
+  margin-top: 14px;
+  text-align: center;
+}
+
+.problem {
+  font-size: 13px;
+  line-height: 19px;
+  color: var(--bad-ink);
+  margin-top: 12px;
+}
+
+.spinner {
+  width: 22px;
+  height: 22px;
+  border: 2px solid var(--line);
+  border-top-color: var(--green);
+  border-radius: 50%;
+  animation: spin 0.7s linear infinite;
+}
+
+.spinner.on-dark {
+  border-color: rgba(255, 255, 255, 0.35);
+  border-top-color: #fff;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    animation-duration: 2s;
+  }
+}
+
+/* ------------------------------------------------------------------ banner */
+
+/*
+ * The service-worker banner. Fixed to the foot rather than pushed into the
+ * layout, because it appears asynchronously — reflowing a screen the grower is
+ * already reading would move the button under their thumb mid-tap.
+ *
+ * The bottom padding carries the safe-area inset so it clears the home
+ * indicator, and the z-index sits above the app but the banner is suppressed
+ * entirely on the full-bleed screens (see UpdateBanner.tsx), so it never has to
+ * compete with the camera.
+ */
+.banner {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 40;
+  padding: 14px calc(16px + var(--safe-right)) calc(14px + var(--safe-bottom))
+    calc(16px + var(--safe-left));
+  background: var(--card);
+  border-top: 1px solid var(--line);
+  box-shadow: 0 -6px 20px rgba(34, 51, 31, 0.08);
+}
+
+.banner p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--muted);
+}
+
+.banner-actions {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.banner-actions .btn-primary {
+  width: auto;
+  padding: 10px 18px;
+}

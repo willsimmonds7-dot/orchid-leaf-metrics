@@ -1,0 +1,13 @@
+# SPA fallback.
+#
+# Every route except `/` is client-side. Without this line a hard refresh on
+# /plants, or opening a shared /capture/<id> link, returns 404 in production
+# while working perfectly in `vite dev` — dev has this fallback built in, which
+# is what makes the bug invisible until deploy.
+#
+# 200, not 301: the browser must keep the original path so the router can read
+# it. A redirect would rewrite the address bar to `/` and lose the plant id.
+#
+# Netlify and Cloudflare Pages both read this file from the publish directory,
+# so one file covers whichever host this ends up on.
+/*  /index.html  200
