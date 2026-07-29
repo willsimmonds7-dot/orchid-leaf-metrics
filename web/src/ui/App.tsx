@@ -3,9 +3,10 @@
  *
  * `BrowserRouter`, not `HashRouter`. The service worker's navigation fallback
  * serves index.html for any path, so clean URLs work offline and a grower can
- * be sent a link to a specific plant. `netlify.toml` / `_redirects` must keep
- * the same SPA fallback or a hard refresh on `/plants` 404s in production while
- * working perfectly in dev — the classic version of this bug.
+ * be sent a link to a specific plant. The host has to do the same for the first
+ * load, before any service worker exists — that is `not_found_handling` in
+ * `wrangler.jsonc`. Lose it and a hard refresh on `/plants` 404s in production
+ * while working perfectly in dev, which is the classic version of this bug.
  *
  * The storage check runs once at the top rather than per screen. Every screen
  * reads SQLite, so a browser without OPFS is not a degraded app, it is no app,

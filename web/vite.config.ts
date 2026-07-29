@@ -15,11 +15,13 @@
  * inconsistent about which OPFS APIs it exposes outside an isolated context, and
  * being isolated costs this app nothing: it loads no cross-origin subresources.
  * Supabase is reached by fetch, which is unaffected. `public/_headers` sets the
- * same pair in production — Netlify and Cloudflare Pages both read that file —
- * and the two must agree or a bug appears in one and not the other.
+ * same pair in production — Cloudflare reads that file out of the asset
+ * directory — and the two must agree or a bug appears in one and not the other.
  *
- * `public/_redirects` carries the SPA fallback. Dev has one built in, so a
- * missing fallback is invisible until the first hard refresh in production.
+ * The SPA fallback is neither here nor in a `_redirects` file. It is
+ * `not_found_handling` in `wrangler.jsonc`, for the reason written there. Dev
+ * has a fallback built in, so its absence in production stays invisible until
+ * the first hard refresh.
  */
 
 import { defineConfig } from 'vite';

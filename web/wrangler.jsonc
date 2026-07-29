@@ -1,0 +1,48 @@
+/**
+ * Cloudflare Workers static-assets config.
+ *
+ * This is a Worker with no Worker script. There is no `main`, deliberately:
+ * every route in this app is client-side and every byte of data goes straight
+ * from the phone to Supabase, so a script would sit in the path of every
+ * request adding latency and billable invocations while doing nothing. Adding
+ * one later is a two-line change; having one now that does nothing is a thing
+ * to maintain and to reason about.
+ *
+ * ## The SPA fallback lives HERE, not in `_redirects`
+ *
+ * `not_found_handling: "single-page-application"` serves `/index.html` with a
+ * 200 for any request that matches no asset, which is what makes a hard refresh
+ * on `/plants` and a shared `/capture/<id>` link work.
+ *
+ * The Pages-style `/*  /index.html  200` line that used to be in
+ * `public/_redirects` must NOT come back. Cloudflare's Workers documentation is
+ * explicit that "redirects are always followed, regardless of whether or not an
+ * asset matches the incoming request" — so that one line would proxy `sw.js`,
+ * the wasm binary and every hashed bundle to the HTML page. The app shell would
+ * load and then nothing else would, which presents as a blank screen with
+ * syntax errors from files that are not the file you asked for.
+ *
+ * `not_found_handling` is checked only after an asset lookup misses, which is
+ * the ordering the app needs and the reason it is expressed this way.
+ *
+ * ## What is still in `public/_headers`
+ *
+ * Cross-origin isolation and, more importantly, `Cache-Control: no-cache` on
+ * `sw.js` and `index.html`. Workers serves assets with
+ * `public, max-age=0, must-revalidate` by default and `_headers` overrides it.
+ * That override is the one setting here that cannot be repaired by deploying
+ * again: a phone that installs the app under a cached `sw.js` is pinned to that
+ * build permanently.
+ */
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "orchid-leaf-metrics",
+  // The date the config was written, per Cloudflare's guidance. It pins runtime
+  // behaviour, so moving it forward is a deliberate act with a rebuild behind
+  // it, not routine housekeeping.
+  "compatibility_date": "2026-07-28",
+  "assets": {
+    "directory": "./dist/",
+    "not_found_handling": "single-page-application"
+  }
+}

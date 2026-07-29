@@ -85,20 +85,31 @@ and no deploy will reach it.
 
 ## Hosting requirements
 
-Both files in `public/` are read by Netlify and Cloudflare Pages from the
-publish directory, so one copy covers either.
+Deployed as a Cloudflare Worker with static assets and no Worker script. See
+`wrangler.jsonc`, and `DEPLOY.md` at the repository root for the dashboard
+settings.
 
-- `_redirects` carries the SPA fallback (`/* /index.html 200`). Without it, a
-  hard refresh on `/plants` or a shared `/capture/<id>` link returns 404 in
-  production while working perfectly in dev, which is what makes the bug
-  invisible until deploy.
-- `_headers` sets `Cross-Origin-Opener-Policy: same-origin` and
+- **The SPA fallback is `not_found_handling` in `wrangler.jsonc`**, not a
+  `_redirects` file. Without it, a hard refresh on `/plants` or a shared
+  `/capture/<id>` link returns 404 in production while working perfectly in
+  dev, which is what makes the bug invisible until deploy. The Pages-style
+  `/* /index.html 200` line does **not** work here and is actively harmful:
+  Workers applies `_redirects` whether or not an asset matches, so that rule
+  proxies `sw.js`, the wasm and every bundle to the HTML page.
+- `public/_headers` sets `Cross-Origin-Opener-Policy: same-origin` and
   `Cross-Origin-Embedder-Policy: require-corp`. The SAHPool OPFS VFS does not
   require cross-origin isolation — that is why it was chosen over the plain
   `opfs` VFS, which does — but Safari has been inconsistent about which OPFS
   APIs it exposes outside an isolated context, and isolation costs this app
   nothing. `vite.config.ts` sets the same pair for `dev` and `preview`, and the
   two must agree or a bug appears in one and not the other.
+- The same file sets `Cache-Control: no-cache` on `sw.js` and `index.html`,
+  overriding the `max-age=0, must-revalidate` Workers serves by default. This is
+  the one setting here that a later deploy cannot repair.
+
+Moving to a host that expects Netlify-style rewrites would mean restoring a
+`public/_redirects` containing `/*  /index.html  200`. It was removed rather
+than left in place, because on Cloudflare it is not inert.
 
 ## Verification, and where it stops
 
