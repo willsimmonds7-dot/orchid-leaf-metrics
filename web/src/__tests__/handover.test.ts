@@ -36,9 +36,9 @@ function facts(over: Partial<HandoverFacts> = {}): HandoverFacts {
 
 describe('handoverDecision', () => {
   it('lets the same operator back in over their own queue', () => {
-    // The commonest case by far: the twelve-hour idle timeout signs Anna out
-    // overnight and she signs back in the next morning on top of a queue she
-    // could not drain in a greenhouse with no signal.
+    // The commonest case by far: Anna taps Sign out at the end of a shift, or
+    // her browser storage is cleared, and she signs back in the next morning on
+    // top of a queue she could not drain in a greenhouse with no signal.
     expect(handoverDecision(facts({ queuedRows: 40 })).kind).toBe('ok');
   });
 

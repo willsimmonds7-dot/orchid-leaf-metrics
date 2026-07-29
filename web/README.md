@@ -148,7 +148,12 @@ Run against `npm run preview`, or against a deploy, on the phone that will be
 used. Each step is one of the ways this app can silently lose a morning.
 
 1. Sign in. Open the browser's storage inspector, or just note the home
-   screen's "stored on this device" figure.
+   screen's "stored on this device" figure. Then open **Select a plant** and
+   confirm the list is not empty: the first visit fetches plants, batches and
+   site settings, and everything after this step depends on that having worked.
+   An empty picker here names its own cause — offline, signed out, a server
+   error, or an organisation with no plants — and only the last of those is
+   something to take to your administrator.
 2. Take one capture and measure it. **Do not sync.** Home should say
    `1 waiting to sync` — or more, since a capture leaves both a capture row and
    an annotation row in the outbox.
@@ -162,7 +167,9 @@ used. Each step is one of the ways this app can silently lose a morning.
    are written and the queue grows. This is the actual working condition.
 7. Restore signal, tap **Send now** in Settings, and confirm the queue drains
    and the photographs appear in the Supabase bucket under
-   `<org>/<session>/<capture>.jpg`.
+   `<org>/<session>/<capture>.jpg`. The same tap also refreshes the plant list
+   and says how many it found — that line is the only visible confirmation that
+   the pull half of sync ran, so read it rather than skipping to the queue.
 8. Open a second tab on the same origin. The SAHPool VFS is exclusive to one
    tab, so the second must show an error rather than corrupting anything.
 

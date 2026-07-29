@@ -11,6 +11,13 @@
  * a grower must be able to work a full bench offline; a picker that needed the
  * network would stop the whole protocol at the first aisle.
  *
+ * With one exception, added 2026-07-29: if the cache is EMPTY it asks for one.
+ * That is not a softening of the rule above — an empty picker is not a degraded
+ * offline experience, it is a dead end, and the grower it strands has no way to
+ * know the remedy is a button on a different screen. `ensureReferenceData`
+ * refuses to run over a populated cache, so the network is still never on the
+ * path to a normal round of captures.
+ *
  * Each row shows the scale that plant would actually be measured with, resolved
  * through the same batch-over-site precedence the server view uses. That is here
  * rather than buried in a settings screen because "this plant will produce an
@@ -27,6 +34,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { findPlant, recentPlants, resolveScaleForPlant, plantsCacheAge } from '../db/database';
+import { ensureReferenceData, type ReferenceDataResult } from '../sync/syncEngine';
 import { requestMotionPermission } from '../platform/motion';
 import type { Plant, ResolvedScale } from '../types';
 
@@ -44,9 +52,39 @@ export function PlantsScreen() {
   const [scales, setScales] = useState<Record<string, ResolvedScale>>({});
   const [loading, setLoading] = useState(true);
   const [ageMs, setAgeMs] = useState<number | null>(null);
+  // Bumped when a first-run fetch actually brought something down, to re-run
+  // the query effect below. A fetch that pulled nothing must not bump it: the
+  // list is already correct and re-querying would flash the spinner for no
+  // reason.
+  const [reloads, setReloads] = useState(0);
+  const [fetching, setFetching] = useState(false);
+  const [fetched, setFetched] = useState<ReferenceDataResult | null>(null);
 
   useEffect(() => {
     plantsCacheAge().then(setAgeMs);
+  }, []);
+
+  // First-run fetch. Runs once per mount; `ensureReferenceData` decides whether
+  // there is anything to do, so this stays a cheap SQL count on every visit
+  // after the first.
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      setFetching(true);
+      const r = await ensureReferenceData();
+      if (cancelled) return;
+      setFetched(r);
+      setFetching(false);
+      if (r.kind === 'pulled' && r.plants > 0) {
+        setReloads((n) => n + 1);
+        plantsCacheAge().then((a) => {
+          if (!cancelled) setAgeMs(a);
+        });
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   // Debounced, which the native FlatList did not need. Every keystroke here
@@ -80,7 +118,7 @@ export function PlantsScreen() {
     return () => {
       cancelled = true;
     };
-  }, [debounced]);
+  }, [debounced, reloads]);
 
   const stale = ageMs !== null && ageMs > STALE_AFTER_MS;
 
@@ -151,12 +189,12 @@ export function PlantsScreen() {
       )}
 
       <div style={{ flex: '1 1 auto', minHeight: 0, overflowY: 'auto' }}>
-        {loading ? (
+        {loading || (fetching && plants.length === 0) ? (
           <div className="centre">
             <div className="spinner" />
           </div>
         ) : plants.length === 0 ? (
-          <Empty query={debounced} />
+          <Empty query={debounced} fetched={fetched} />
         ) : (
           <ul style={{ listStyle: 'none', margin: 0, padding: '4px 0' }}>
             {plants.map((p) => (
@@ -248,17 +286,34 @@ function scaleNote(scale: ResolvedScale | undefined): { text: string; warn: bool
   }
 }
 
-function Empty({ query }: { query: string }) {
+/**
+ * The empty state, which has four quite different causes and must not give the
+ * same instruction for all of them.
+ *
+ * The old copy said "sync once while online" unconditionally. On a phone that
+ * had just tried exactly that and been refused by the server, it was a loop; on
+ * a phone whose organisation genuinely has no plants yet, it was a lie that sent
+ * a grower back to a button that would keep succeeding and keep changing
+ * nothing.
+ */
+function Empty({ query, fetched }: { query: string; fetched: ReferenceDataResult | null }) {
+  if (query) {
+    return (
+      <div className="centre">
+        <h2 style={{ fontSize: 17, fontWeight: 600, margin: '0 0 8px' }}>No match</h2>
+        <p style={{ fontSize: 14, lineHeight: '20px', color: 'var(--muted)', margin: 0 }}>
+          Codes are unique within a batch, so the same code can exist on another bench. Try the
+          batch code as well.
+        </p>
+      </div>
+    );
+  }
+
+  const { title, body } = emptyReason(fetched);
   return (
     <div className="centre">
-      <h2 style={{ fontSize: 17, fontWeight: 600, margin: '0 0 8px' }}>
-        {query ? 'No match' : 'No plants cached'}
-      </h2>
-      <p style={{ fontSize: 14, lineHeight: '20px', color: 'var(--muted)', margin: 0 }}>
-        {query
-          ? 'Codes are unique within a batch, so the same code can exist on another bench. Try the batch code as well.'
-          : 'Sync once while online to load the plant list. After that it works with no signal.'}
-      </p>
+      <h2 style={{ fontSize: 17, fontWeight: 600, margin: '0 0 8px' }}>{title}</h2>
+      <p style={{ fontSize: 14, lineHeight: '20px', color: 'var(--muted)', margin: 0 }}>{body}</p>
       <Link
         to="/settings"
         style={{ marginTop: 20, fontSize: 15, color: 'var(--green)', fontWeight: 600 }}
@@ -267,6 +322,38 @@ function Empty({ query }: { query: string }) {
       </Link>
     </div>
   );
+}
+
+function emptyReason(r: ReferenceDataResult | null): { title: string; body: string } {
+  switch (r?.kind) {
+    case 'offline':
+      return {
+        title: 'No plants on this phone yet',
+        body: 'The plant list has to be fetched once, and this phone has no connection right now. Everything else works offline — this is the one thing that does not, and only the first time.',
+      };
+    case 'signed-out':
+      return {
+        title: 'No plants on this phone yet',
+        body: 'This phone is not signed in, so it cannot fetch the plant list. Sign in from Settings while there is signal.',
+      };
+    case 'failed':
+      return {
+        title: 'Could not fetch the plant list',
+        body: `The server did not answer: ${r.message}. Nothing is wrong with this phone and nothing has been lost. Try again from Settings where the signal is better.`,
+      };
+    case 'pulled':
+      // Fetched successfully and there were none. Sending this grower to press
+      // sync would be sending them to press it forever.
+      return {
+        title: 'No plants in your organisation',
+        body: 'This phone reached the server and it has no active plants to send. Benches and plants are set up by your administrator — ask them to add them, then open this screen again.',
+      };
+    default:
+      return {
+        title: 'No plants cached',
+        body: 'Sync once while online to load the plant list. After that it works with no signal.',
+      };
+  }
 }
 
 function formatAge(ms: number): string {

@@ -4,11 +4,17 @@
  * Order of operations per cycle:
  *   1. upload capture IMAGES to Storage
  *   2. drain the outbox ROWS in dependency order
+ *   3. pull reference data DOWN: plants, their batches, and those batches' sites
  *
  * Images go first so that a capture row arrives with its storage_path already
  * populated. The alternative — sync the row, then upload, then patch the path —
  * leaves a window where the server holds a capture pointing at nothing, and the
  * dataset export has to defend against half-written records forever.
+ *
+ * The pull goes last and cannot fail the cycle; see the comment in `sync()`.
+ * Reference data can also be fetched on its own, by `ensureReferenceData`, for
+ * the case the ordering above does not cover: a phone that has nothing to send
+ * and therefore no reason to sync, and no plants to choose from either.
  *
  * The engine is single-flight. Reconnect events, app foregrounding and the
  * periodic timer all fire at once when a grower walks out of the greenhouse,
@@ -35,6 +41,7 @@ import {
   cachePlants,
   cacheBatches,
   cacheSiteSettings,
+  plantsCacheAge,
 } from '../db/database';
 import { ready, notReady, succeed, fail, depth } from '../db/outbox';
 import type { BatchScale, OutboxItem, ScaleMethod, SiteScaleSettings } from '../types';
@@ -54,6 +61,14 @@ export interface SyncReport {
   rowsSynced: number;
   rowsFailed: number;
   remaining: number;
+  /** Plants pulled down into the offline cache. Zero is a legitimate answer. */
+  plantsPulled: number;
+  /**
+   * Why the pull failed, if it did. Separate from the counts above rather than
+   * folded into them, because the two directions fail independently and the
+   * push is the one that matters: rows left the phone either way.
+   */
+  pullError?: string;
 }
 
 let running = false;
@@ -66,6 +81,7 @@ export async function sync(orgId: string): Promise<SyncReport> {
     rowsSynced: 0,
     rowsFailed: 0,
     remaining: 0,
+    plantsPulled: 0,
   };
   if (running) return { ...empty, reason: 'already-running' };
   // `isAdmitted`, not `hasValidSession`. This is the function that sends rows
@@ -81,6 +97,35 @@ export async function sync(orgId: string): Promise<SyncReport> {
     const images = await uploadPendingImages(orgId);
     const rows = await drainOutbox();
     const db = await getDb();
+
+    // The pull runs here, after the push, and its failure is caught rather than
+    // thrown. Both halves of that are load-bearing.
+    //
+    // AFTER, because the two directions are not equally recoverable. Rows and
+    // photographs exist only on this phone until they are sent; plants and site
+    // settings exist on the server whether or not this phone has them. If the
+    // connection lasts for exactly one of the two, it must be the one that
+    // cannot be retried from anywhere else.
+    //
+    // CAUGHT, because `refreshSiteSettings` deliberately throws — see its own
+    // comment, and it is right to, since a capture taken against missing scale
+    // settings is measured in nothing. But letting that reach the caller here
+    // would replace a report saying "sent 40 records" with an exception, and a
+    // grower shown an error after a successful send taps again, and again. The
+    // failure is reported alongside the counts instead.
+    //
+    // This is the only pull the app performs, and until 2026-07-29 nothing
+    // called it at all: `refreshPlantsCache` was reachable only from its tests,
+    // so every device ran with an empty plant list and no site, and the settings
+    // screen said "No site loaded" permanently.
+    let plantsPulled = 0;
+    let pullError: string | undefined;
+    try {
+      plantsPulled = await refreshPlantsCache();
+    } catch (e: unknown) {
+      pullError = (e as { message?: string })?.message ?? 'unknown error';
+    }
+
     return {
       ran: true,
       imagesUploaded: images.ok,
@@ -88,6 +133,8 @@ export async function sync(orgId: string): Promise<SyncReport> {
       rowsSynced: rows.ok,
       rowsFailed: rows.failed,
       remaining: await depth(db),
+      plantsPulled,
+      pullError,
     };
   } finally {
     running = false;
@@ -312,6 +359,82 @@ export async function refreshPlantsCache(benchId?: string): Promise<number> {
   await refreshSiteSettings([...new Set([...batches.values()].map((b) => b.siteId))]);
 
   return plants.length;
+}
+
+/**
+ * What a first-run fetch did, or why it did nothing.
+ *
+ * Four outcomes rather than a boolean, because a screen showing an empty plant
+ * list has four different true things it might need to say, and three of them
+ * are not errors. "Offline with an empty cache" in particular is the normal
+ * state of a phone that was set up in an aisle, and telling that grower the
+ * fetch *failed* would send them looking for a fault that is a walk to the
+ * office.
+ */
+export type ReferenceDataResult =
+  | { kind: 'already' }
+  | { kind: 'offline' }
+  | { kind: 'signed-out' }
+  | { kind: 'pulled'; plants: number }
+  | { kind: 'failed'; message: string };
+
+/**
+ * Shared by every concurrent caller, so the Plants picker and the Settings
+ * screen mounting in the same tick issue one request rather than two. Not a
+ * boolean flag: a second caller must get the FIRST call's answer, and a flag
+ * would only let it return early with nothing to report.
+ */
+let ensuring: Promise<ReferenceDataResult> | null = null;
+
+/**
+ * Fetch reference data if, and only if, this device has none.
+ *
+ * The gap this closes: `sync()` is the only thing that pulls, and it is reached
+ * by a "Send now" button that a grower has no reason to press on a phone that
+ * has never captured anything. So the very first launch showed an empty plant
+ * picker and "No site loaded" with no visible way forward, on a device where
+ * everything was working correctly.
+ *
+ * It refuses to run over a populated cache, deliberately. This is a first-run
+ * repair, not a refresher: silently re-fetching whenever a screen mounts would
+ * put a network call on the path to every round of captures, most often on a
+ * phone with no signal, and would quietly replace the plant list under someone
+ * mid-selection. Staleness is a different problem with a different remedy — the
+ * picker already says when the list is over a day old, and "Send now" refreshes
+ * it.
+ */
+export async function ensureReferenceData(): Promise<ReferenceDataResult> {
+  if (ensuring) return ensuring;
+  ensuring = (async () => {
+    try {
+      // Cheapest check first, and the one that is true almost every time.
+      if ((await plantsCacheAge()) !== null) return { kind: 'already' } as const;
+      // `navigator.onLine` is only trustworthy in the negative — it says nothing
+      // about whether the greenhouse wifi actually reaches Supabase — and the
+      // negative is exactly what is wanted here. A definite "no radio" is worth
+      // reporting as offline rather than spending thirty seconds timing out.
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        return { kind: 'offline' } as const;
+      }
+      // Admission, not a session: the same reasoning as in `sync()`. There is
+      // no `created_by` at stake in a read, but a phone that has been refused by
+      // the handover rules should not be quietly talking to the server either.
+      if (!(await isAdmitted())) return { kind: 'signed-out' } as const;
+      const plants = await refreshPlantsCache();
+      return { kind: 'pulled', plants } as const;
+    } catch (e: unknown) {
+      return {
+        kind: 'failed',
+        message: (e as { message?: string })?.message ?? 'unknown error',
+      } as const;
+    } finally {
+      // Cleared on the way out so a failure can be retried by the next mount.
+      // Holding a rejected promise here would make one dropped packet
+      // permanent for the life of the page.
+      ensuring = null;
+    }
+  })();
+  return ensuring;
 }
 
 /**

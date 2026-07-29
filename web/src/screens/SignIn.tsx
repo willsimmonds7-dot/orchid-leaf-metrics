@@ -7,10 +7,11 @@
  *
  * Two things are deliberate and would look like omissions:
  *
- * **No "remember me".** The session is always persisted — that is what makes an
- * offline day possible — and the counterweight is `AUTOSIGNOUT_MS`, twelve
- * hours of inactivity. A checkbox offering to persist would be offering
- * something already unconditional, and unchecking it would break the bench.
+ * **No "remember me".** The session is always persisted and nothing expires it
+ * on a timer, so a device signed in once stays signed in until someone taps
+ * Sign out. That is what makes an offline day possible. A checkbox offering to
+ * persist would be offering something already unconditional, and unchecking it
+ * would break the bench.
  *
  * **No sign-up, and no password reset link.** Accounts are created by an
  * administrator, because an account is only useful once it is attached to an

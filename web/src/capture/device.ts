@@ -93,6 +93,14 @@ export function deviceInfo(): { appVersion: string; deviceModel: string } {
  * about seven days of non-use unless it has been added to the home screen, so a
  * device that is not installed is a device whose unsynced captures have a
  * deadline. The settings screen uses this to say so.
+ *
+ * Since 2026-07-29 it predicts one more thing. Nothing signs a device out on a
+ * timer any more, so the only remaining clock on a session is this one: the
+ * Supabase token and the admission marker sit in the same localStorage the seven
+ * days would clear. An installed app stays signed in indefinitely; a Safari tab
+ * asks for a password roughly weekly, at a moment nobody chose. The user-facing
+ * wording is not changed for this, because the remedy is the one already being
+ * given — add it to the home screen.
  */
 export function isInstalled(): boolean {
   if (typeof window === 'undefined') return false;

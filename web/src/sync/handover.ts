@@ -108,9 +108,10 @@ export function handoverDecision(f: HandoverFacts): Handover {
     };
   }
 
-  // Same organisation and the same person returning — the overwhelmingly
-  // common case, since the idle timeout signs people out overnight and they
-  // sign back in the next morning on top of a queue they could not drain in a
+  // Same organisation and the same person returning — still the common case
+  // even though nothing signs anyone out on a timer any more. Someone who taps
+  // Sign out at the end of a shift, or whose browser storage was cleared, comes
+  // back the next morning on top of a queue they could not drain in a
   // greenhouse with no signal.
   if (f.cachedOperatorId && f.cachedOperatorId === f.incomingOperatorId) {
     return { kind: 'ok' };

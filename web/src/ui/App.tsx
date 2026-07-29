@@ -13,10 +13,10 @@
  * and finding that out on the third screen after taking two photographs is
  * worse than being told on the first.
  *
- * Activity is tracked here too, on `pointerdown` at the document root. The idle
- * timeout is measured from the last thing the grower actually did, and a round
- * of captures is a long sequence of taps with no navigation; keying it to route
- * changes would sign someone out mid-bench.
+ * Nothing here tracks activity, because nothing expires a session. There was a
+ * `pointerdown` listener at the document root feeding a twelve-hour idle
+ * timeout; both went on 2026-07-29. See supabaseClient.ts for the argument, and
+ * for the one condition that would bring them back.
  *
  * ## The two gates, in this order
  *
@@ -33,7 +33,7 @@ import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from
 import { storageAvailable } from '../platform/sqlite';
 import { getMeta } from '../db/database';
 import { setDeviceLabel } from '../capture/device';
-import { enforceIdleTimeout, isAdmitted, supabase, touchSession } from '../sync/supabaseClient';
+import { clearLegacyIdleMarker, isAdmitted, supabase } from '../sync/supabaseClient';
 import { SignInScreen } from '../screens/SignIn';
 import { HomeScreen } from '../screens/Home';
 import { SettingsScreen } from '../screens/Settings';
@@ -82,20 +82,13 @@ function Shell() {
     };
   }, []);
 
-  useEffect(() => {
-    const onActivity = () => touchSession();
-    document.addEventListener('pointerdown', onActivity, { passive: true });
-    return () => document.removeEventListener('pointerdown', onActivity);
-  }, []);
-
-  // The idle timeout is enforced HERE, awaited, before the session is read.
-  // Firing it from main.tsx raced this check: both read the same localStorage
-  // key, and on the one launch where someone should have been signed out the
-  // gate could win, admit them, and then drop them onto a sign-in screen a beat
-  // into whatever they had started.
-  //
   // The gate is `isAdmitted()`, NOT `hasValidSession()`, and the difference is
   // the whole of the fix below.
+  //
+  // Nothing is awaited ahead of the first `settle()` any more. There used to be
+  // an idle timeout enforced here, before the session was read, precisely so it
+  // could not race the gate — it has been removed, so the gate now runs first
+  // and alone. See supabaseClient.ts for why the timeout went.
   useEffect(() => {
     let live = true;
     const settle = async () => {
@@ -104,10 +97,8 @@ function Shell() {
     };
     settleRef.current = settle;
 
-    (async () => {
-      await enforceIdleTimeout();
-      await settle();
-    })();
+    clearLegacyIdleMarker();
+    void settle();
 
     // Every later transition comes from here rather than from polling. Supabase
     // signs out on its own when a refresh finally fails, and `signIn` refuses
@@ -133,18 +124,13 @@ function Shell() {
     };
   }, []);
 
-  // Returning to the foreground, which is where the idle timeout actually
-  // bites: the app is not reloaded when a phone comes out of a pocket, so
-  // without this the twelve hours would only ever be checked on a cold start —
-  // and a PWA on a home screen may not have one for weeks.
-  useEffect(() => {
-    const onVisible = () => {
-      if (document.visibilityState !== 'visible') return;
-      void enforceIdleTimeout();
-    };
-    document.addEventListener('visibilitychange', onVisible);
-    return () => document.removeEventListener('visibilitychange', onVisible);
-  }, []);
+  // There was a visibilitychange listener here that enforced the idle timeout
+  // on return to the foreground — necessary then, because a home-screen PWA may
+  // go weeks without a cold start and the timeout would otherwise never have
+  // been checked. With no timeout there is nothing for it to do, and it is not
+  // replaced by a session refresh on foreground: `autoRefreshToken` already
+  // handles that, and a refresh attempt on a phone with no signal is a failed
+  // network call whose only effect would be noise.
 
   // Re-derives rather than asserting. `signIn` only returns success once the
   // admission marker has been written AND read back, so this will almost always

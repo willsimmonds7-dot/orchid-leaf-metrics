@@ -15,6 +15,10 @@
  * that day is not a problem either: captures are written locally regardless and
  * `sync()` reports `'signed-out'` rather than discarding anything.
  *
+ * Nothing here ends a session on a timer. A device stays signed in until
+ * someone taps Sign out — see the idle-timeout section in supabaseClient.ts for
+ * why, and for the condition under which that has to be revisited.
+ *
  * ## Why sign-in does more than authenticate
  *
  * `ensureOpenSession` refuses without a cached `organisation_id`, and it is
@@ -49,7 +53,7 @@
  * holding a session the handover rules never got to reject.
  */
 
-import { clearAdmission, orgIdFor, setAdmitted, supabase, touchSession } from './supabaseClient';
+import { clearAdmission, orgIdFor, setAdmitted, supabase } from './supabaseClient';
 import { cacheIdentity, cachedIdentity } from '../capture/session';
 import { pendingCounts } from '../db/database';
 import { handoverDecision, signOutWarning, type Handover } from './handover';
@@ -183,7 +187,6 @@ async function admit(orgId: string, operatorId: string): Promise<SignInResult> {
         'This browser will not let the app remember that you signed in — usually a private window, or storage blocked for this site. Open the app in a normal window and try again.',
     };
   }
-  touchSession();
   return { ok: true };
 }
 
@@ -222,7 +225,6 @@ async function tearDown(): Promise<void> {
  */
 export async function signOut(): Promise<void> {
   await tearDown();
-  touchSession();
 }
 
 /**

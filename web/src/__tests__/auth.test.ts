@@ -37,7 +37,6 @@ vi.mock('../sync/supabaseClient', () => ({
   orgIdFor: (...a: unknown[]) => orgIdFor(...a),
   setAdmitted: (...a: unknown[]) => setAdmitted(...a),
   clearAdmission: () => clearAdmission(),
-  touchSession: () => {},
 }));
 
 const { signIn, signOut: appSignOut } = await import('../sync/auth');
@@ -187,8 +186,8 @@ describe('signing out', () => {
     expect(clearAdmission).toHaveBeenCalled();
     expect(signOut).toHaveBeenCalledWith({ scope: 'local' });
     // The cache is what lets the same person sign back in tomorrow and open a
-    // session at a bench with no signal. Clearing it would turn every overnight
-    // idle timeout into a device that cannot capture until it finds wifi.
+    // session at a bench with no signal. Clearing it would turn every sign-out
+    // into a device that cannot capture until it finds wifi.
     expect(await cachedIdentity()).toEqual({ orgId: 'org-1', operatorId: ANNA });
   });
 });

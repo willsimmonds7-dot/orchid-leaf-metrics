@@ -18,14 +18,15 @@
  *
  * 3. Rendering.
  *
- * The idle sign-out check used to be here and has moved into the auth gate in
- * ui/App.tsx. Fired from this file it raced the gate's own `hasValidSession()`:
- * both read localStorage, and on the launch where the timeout should have
- * signed someone out the gate could read the still-valid token first and let
- * them in, with the sign-out landing a moment later as a jump to a sign-in
- * screen from underneath whatever they had already started tapping. Awaiting it
- * inside the gate, before the session is read, makes the order the one the
- * comment in supabaseClient.ts always claimed.
+ * An idle sign-out check used to run here, and later from inside the auth gate.
+ * Both are gone as of 2026-07-29 — nothing expires a session any more, so there
+ * is nothing for boot to check. If it is ever reinstated, note where it does NOT
+ * belong: fired from this file it raced the gate's own session read, and on the
+ * launch where the timeout should have signed someone out the gate could read
+ * the still-valid token first and let them in, with the sign-out landing a
+ * moment later as a jump to a sign-in screen from underneath whatever they had
+ * already started tapping. It has to be awaited inside the gate, ahead of the
+ * session read.
  *
  * StrictMode is NOT used. It double-invokes effects in development, and the
  * capture screen's effect opens the camera: the second invocation would request

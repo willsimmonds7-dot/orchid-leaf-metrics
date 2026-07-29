@@ -32,7 +32,12 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { deadRows, getMeta, retryDeadRows, setMeta, soleSiteSettings } from '../db/database';
-import { sync, updateSiteScaleSettings } from '../sync/syncEngine';
+import {
+  ensureReferenceData,
+  sync,
+  updateSiteScaleSettings,
+  type ReferenceDataResult,
+} from '../sync/syncEngine';
 import { supabase } from '../sync/supabaseClient';
 import { cachedIdentity } from '../capture/session';
 import { parseMm } from '../measure/scale';
@@ -127,10 +132,16 @@ export function SettingsScreen() {
   const [savedLabel, setSavedLabel] = useState('');
 
   const [motion, setMotion] = useState<MotionPermission | null>(null);
+  // Why the site is missing, when it is. "No site loaded" on its own was the
+  // single least actionable screen in the app: it named a state without naming
+  // a cause, and the cause was usually that nothing had ever fetched one.
+  const [fetched, setFetched] = useState<ReferenceDataResult | null>(null);
 
   useEffect(() => {
+    let cancelled = false;
     (async () => {
       const [s, l] = await Promise.all([soleSiteSettings(), getMeta('device_label')]);
+      if (cancelled) return;
       if (s) {
         setSite(s);
         setMethod(s.scaleMethod);
@@ -140,7 +151,26 @@ export function SettingsScreen() {
       setLabel(l ?? '');
       setSavedLabel(l ?? '');
       setLoading(false);
+
+      // Only when there is nothing. A populated screen must not issue a network
+      // call: this is the screen a grower opens to check the pot diameter, and
+      // refetching underneath them could change the number they came to read.
+      if (s) return;
+      const r = await ensureReferenceData();
+      if (cancelled) return;
+      setFetched(r);
+      if (r.kind === 'pulled' && r.plants > 0) {
+        const after = await soleSiteSettings();
+        if (cancelled || !after) return;
+        setSite(after);
+        setMethod(after.scaleMethod);
+        setDiameter(after.defaultPotDiameterMm?.toString() ?? '');
+        setFiducial(after.fiducialSizeMm?.toString() ?? '');
+      }
     })();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const save = useCallback(async () => {
@@ -335,14 +365,7 @@ export function SettingsScreen() {
           )}
         </>
       ) : (
-        <div style={{ textAlign: 'center', padding: '32px 0' }}>
-          <h2 style={{ fontSize: 17, fontWeight: 600, margin: '0 0 8px' }}>No site loaded</h2>
-          <p style={{ fontSize: 14, lineHeight: '20px', color: 'var(--muted)', margin: 0 }}>
-            Sync once while online to load your site. If your organisation has more than one site,
-            scale settings are per site and the site has to be chosen before it can be edited —
-            picking one automatically would scale captures by another greenhouse&apos;s pot size.
-          </p>
-        </div>
+        <NoSite fetched={fetched} />
       )}
 
       <h3 className="section">This device</h3>
@@ -419,6 +442,60 @@ export function SettingsScreen() {
           captures live in that storage. Share → Add to Home Screen before working a bench offline.
         </p>
       )}
+    </div>
+  );
+}
+
+/**
+ * Shown in place of the scale form when this device has no site cached.
+ *
+ * The previous version of this said "Sync once while online to load your site"
+ * in every case. That instruction was, for most of the app's life, impossible to
+ * follow: nothing in the app pulled reference data at all, so the button it
+ * pointed at could be pressed forever without ever loading a site. The pull is
+ * wired up now, and this panel reports what the attempt actually did rather than
+ * repeating one instruction at four different situations.
+ *
+ * The multi-site paragraph is kept, but only for the case it describes. Telling
+ * a grower whose phone is simply offline that scale settings are per site and a
+ * site must be chosen is answering a question they did not ask with a fact that
+ * cannot help them.
+ */
+function NoSite({ fetched }: { fetched: ReferenceDataResult | null }) {
+  const { title, body } = ((): { title: string; body: string } => {
+    switch (fetched?.kind) {
+      case 'offline':
+        return {
+          title: 'No site on this phone yet',
+          body: 'Scale settings have to be fetched once and this phone has no connection right now. Nothing else needs one — captures and measurements work offline all day.',
+        };
+      case 'signed-out':
+        return {
+          title: 'No site on this phone yet',
+          body: 'This phone is not signed in, so it cannot fetch your site. Sign in below while there is signal.',
+        };
+      case 'failed':
+        return {
+          title: 'Could not fetch your site',
+          body: `The server did not answer: ${fetched.message}. Nothing has been changed. Try Send now where the signal is better.`,
+        };
+      case 'pulled':
+        return {
+          title: 'No site to load',
+          body: 'This phone reached the server and found no active plants, so there is no site to configure. Sites, benches and plants are created by your administrator — ask them to set one up, then open this screen again.',
+        };
+      default:
+        return {
+          title: 'No site loaded',
+          body: 'Tap Send now below to load your site. If your organisation has more than one site, scale settings are per site and the site has to be chosen before it can be edited — picking one automatically would scale captures by another greenhouse’s pot size.',
+        };
+    }
+  })();
+
+  return (
+    <div style={{ textAlign: 'center', padding: '32px 0' }}>
+      <h2 style={{ fontSize: 17, fontWeight: 600, margin: '0 0 8px' }}>{title}</h2>
+      <p style={{ fontSize: 14, lineHeight: '20px', color: 'var(--muted)', margin: 0 }}>{body}</p>
     </div>
   );
 }
@@ -559,6 +636,18 @@ function SendNow() {
       // otherwise reads as "tap again" forever.
       if (r.remaining > 0 && r.rowsSynced === 0 && r.rowsFailed === 0) {
         parts.push('Sending again will not move them on its own — see below.');
+      }
+      // The pull is reported last and separately, because it is the other
+      // direction and it fails on its own. Saying nothing when it succeeds
+      // would hide the only feedback that this button is what loads the plant
+      // list; saying nothing when it fails would leave a grower with a stale
+      // picker and a message that read like a clean success.
+      if (r.pullError) {
+        parts.push(
+          `The plant list could not be refreshed (${r.pullError}) — everything above still sent, and the list already on this phone is unchanged.`,
+        );
+      } else {
+        parts.push(`Plant list refreshed: ${r.plantsPulled} plant${r.plantsPulled === 1 ? '' : 's'}.`);
       }
       setResult(parts.join(' '));
     } catch (err: any) {

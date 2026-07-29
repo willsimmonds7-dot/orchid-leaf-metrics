@@ -18,16 +18,63 @@ const upload = vi.fn();
 const blobInfo = vi.fn();
 const readBlob = vi.fn();
 const isAdmitted = vi.fn();
+const from = vi.fn();
+const getUser = vi.fn();
+const currentOrgId = vi.fn();
 
 vi.mock('../sync/supabaseClient', () => ({
   supabase: {
     rpc: (...a: unknown[]) => rpc(...a),
     storage: { from: () => ({ upload: (...a: unknown[]) => upload(...a) }) },
+    from: (...a: unknown[]) => from(...a),
+    auth: { getUser: () => getUser() },
   },
   CAPTURES_BUCKET: 'captures',
   storageKey: (org: string, sess: string, uuid: string) => `${org}/${sess}/${uuid}.jpg`,
   isAdmitted: () => isAdmitted(),
+  currentOrgId: () => currentOrgId(),
 }));
+
+/**
+ * A PostgREST query builder, to the depth the pull actually uses.
+ *
+ * Every method returns the builder and the builder is thenable, because that is
+ * how the real client behaves: the query is not sent until it is awaited, and
+ * the filters are order-independent. Mocking it as a plain resolved value would
+ * make `.eq(...)` on the result a TypeError and quietly turn every pull test
+ * into a test of the catch block.
+ */
+function tables(map: Record<string, { data: unknown; error: unknown }>): void {
+  from.mockImplementation((table: string) => {
+    const result = map[table] ?? { data: [], error: null };
+    const builder: Record<string, unknown> = {
+      select: () => builder,
+      eq: () => builder,
+      in: () => builder,
+      then: (ok: (v: unknown) => unknown, bad: (e: unknown) => unknown) =>
+        Promise.resolve(result).then(ok, bad),
+    };
+    return builder;
+  });
+}
+
+const PLANT_ROW = {
+  id: 'plant-1',
+  batch_id: 'batch-1',
+  bench_id: 'bench-1',
+  code: 'A-001',
+  tag_payload: null,
+  status: 'active',
+  batches: { id: 'batch-1', code: 'BATCH-1', site_id: 'site-1', pot_diameter_mm: 120 },
+};
+
+const SITE_ROW = {
+  id: 'site-1',
+  name: 'Greenhouse 1',
+  default_pot_diameter_mm: 130,
+  scale_method: 'pot_rim',
+  fiducial_size_mm: null,
+};
 
 // OPFS does not exist under vitest's node environment, so the blob store is
 // mocked rather than exercised. Its own behaviour — that a zero-length file
@@ -39,7 +86,7 @@ vi.mock('../platform/blobStore', () => ({
   readBlob: (...a: unknown[]) => readBlob(...a),
 }));
 
-const { sync, MAX_UPLOAD_ATTEMPTS } = await import('../sync/syncEngine');
+const { sync, ensureReferenceData, MAX_UPLOAD_ATTEMPTS } = await import('../sync/syncEngine');
 const {
   _setDb,
   createSession,
@@ -48,6 +95,9 @@ const {
   insertMeasurement,
   getCapture,
   commitUpload,
+  recentPlants,
+  soleSiteSettings,
+  plantsCacheAge,
 } = await import('../db/database');
 const { depth, MAX_ATTEMPTS } = await import('../db/outbox');
 const { freshDb, session, capture, annotation, measurement } = await import('./fixtures');
@@ -63,6 +113,9 @@ beforeEach(async () => {
   readBlob.mockResolvedValue(new ArrayBuffer(10));
   upload.mockResolvedValue({ error: null });
   rpc.mockResolvedValue({ error: null });
+  getUser.mockResolvedValue({ data: { user: { id: 'anna-uuid' } } });
+  currentOrgId.mockResolvedValue('org-1');
+  tables({ plants: { data: [PLANT_ROW], error: null }, sites: { data: [SITE_ROW], error: null } });
 });
 
 afterEach(async () => {
@@ -380,5 +433,143 @@ describe('retrying after a lost response', () => {
     const secondCapture = rpc.mock.calls.find((c) => c[0] === 'sync_capture')?.[1];
 
     expect(secondCapture).toEqual(firstCapture);
+  });
+});
+
+/**
+ * The pull.
+ *
+ * This half of the engine existed, was tested at the unit level, and was never
+ * called by anything the grower could reach — `refreshPlantsCache` had no
+ * callers outside these tests until 2026-07-29. The result was a phone that
+ * signed in correctly, synced correctly, and showed an empty plant picker and
+ * "No site loaded" forever. So what is tested here is mostly *that it runs at
+ * all*, and that it cannot take the push down with it.
+ */
+describe('pulling reference data', () => {
+  it('caches plants, their batches and those batches sites', async () => {
+    const r = await sync('org-1');
+
+    expect(r.plantsPulled).toBe(1);
+    expect(r.pullError).toBeUndefined();
+    expect((await recentPlants()).map((p) => p.code)).toEqual(['A-001']);
+    // The site is reached only via the batch's site_id, so this passing is also
+    // the evidence that the batch was cached with its site attached.
+    expect((await soleSiteSettings())?.defaultPotDiameterMm).toBe(130);
+  });
+
+  it('pulls after pushing, so one usable moment of signal empties the queue first', async () => {
+    await seedFullChain();
+    const order: string[] = [];
+    rpc.mockImplementation(async () => {
+      order.push('push');
+      return { error: null };
+    });
+    from.mockImplementation((table: string) => {
+      order.push(`pull:${table}`);
+      const result =
+        table === 'plants'
+          ? { data: [PLANT_ROW], error: null }
+          : { data: [SITE_ROW], error: null };
+      const b: Record<string, unknown> = {
+        select: () => b,
+        eq: () => b,
+        in: () => b,
+        then: (ok: (v: unknown) => unknown) => Promise.resolve(result).then(ok),
+      };
+      return b;
+    });
+
+    await sync('org-1');
+
+    expect(order.indexOf('push')).toBeGreaterThanOrEqual(0);
+    expect(order.indexOf('pull:plants')).toBeGreaterThan(order.lastIndexOf('push'));
+  });
+
+  /**
+   * The reason the pull is wrapped in a catch at all. `refreshSiteSettings`
+   * throws deliberately — measuring against absent scale settings is worse than
+   * not measuring — but that throw must not reach the caller, or a send that
+   * successfully emptied the outbox is reported to the grower as a failure and
+   * they tap the button again over an empty queue.
+   */
+  it('reports a failed pull without discarding a successful push', async () => {
+    await seedFullChain();
+    tables({ plants: { data: null, error: { message: 'network down' } } });
+
+    const r = await sync('org-1');
+
+    expect(r.ran).toBe(true);
+    expect(r.rowsSynced).toBe(4);
+    expect(r.remaining).toBe(0);
+    expect(r.plantsPulled).toBe(0);
+    expect(r.pullError).toBe('network down');
+  });
+});
+
+describe('ensureReferenceData', () => {
+  it('pulls when the cache is empty', async () => {
+    const r = await ensureReferenceData();
+
+    expect(r).toEqual({ kind: 'pulled', plants: 1 });
+    expect(await plantsCacheAge()).not.toBeNull();
+  });
+
+  /**
+   * The guard that keeps the network off the path to a round of captures. This
+   * is a first-run repair, not a refresher: a grower opening the picker in an
+   * aisle must get the cached list instantly and unchanged, not a fetch that
+   * could rewrite it mid-selection.
+   */
+  it('does nothing at all when plants are already cached', async () => {
+    await ensureReferenceData();
+    from.mockClear();
+
+    expect(await ensureReferenceData()).toEqual({ kind: 'already' });
+    expect(from).not.toHaveBeenCalled();
+  });
+
+  it('reports offline rather than failed when the browser says there is no radio', async () => {
+    vi.stubGlobal('navigator', { onLine: false });
+    try {
+      expect(await ensureReferenceData()).toEqual({ kind: 'offline' });
+      expect(from).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('refuses when the device holds a session it was never admitted on', async () => {
+    isAdmitted.mockResolvedValue(false);
+    expect(await ensureReferenceData()).toEqual({ kind: 'signed-out' });
+    expect(from).not.toHaveBeenCalled();
+  });
+
+  it('reports a server failure without throwing at the screen', async () => {
+    tables({ plants: { data: null, error: { message: 'JWT expired' } } });
+    expect(await ensureReferenceData()).toEqual({ kind: 'failed', message: 'JWT expired' });
+  });
+
+  /**
+   * The picker and the settings screen can mount in the same tick. Two fetches
+   * would be merely wasteful online; the reason it is guarded is that both
+   * write the same cache tables, and the second write landing under the first
+   * screen's render is the kind of thing that is invisible until it is not.
+   */
+  it('shares one request between callers that arrive together', async () => {
+    const [a, b] = await Promise.all([ensureReferenceData(), ensureReferenceData()]);
+
+    expect(a).toEqual({ kind: 'pulled', plants: 1 });
+    expect(b).toEqual(a);
+    // 'plants' once and 'sites' once — not twice each.
+    expect(from.mock.calls.map((c) => c[0])).toEqual(['plants', 'sites']);
+  });
+
+  it('lets the next caller retry after a failure', async () => {
+    tables({ plants: { data: null, error: { message: 'network down' } } });
+    expect((await ensureReferenceData()).kind).toBe('failed');
+
+    tables({ plants: { data: [PLANT_ROW], error: null }, sites: { data: [SITE_ROW], error: null } });
+    expect(await ensureReferenceData()).toEqual({ kind: 'pulled', plants: 1 });
   });
 });

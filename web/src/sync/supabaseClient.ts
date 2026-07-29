@@ -8,22 +8,47 @@
  * the device unlock. There is no browser equivalent. `localStorage` is plain
  * text readable by any script running on this origin, and every other web
  * storage API is the same. This is a genuine loss and the reason it is written
- * here rather than omitted: a shared greenhouse phone is not a personal device,
- * and anyone who picks it up and opens the app is signed in as whoever used it
- * last.
+ * here rather than omitted: anyone who picks the phone up and opens the app is
+ * signed in as whoever used it last, indefinitely.
  *
- * What is done about it, given the constraint:
+ * ## Why there is no idle timeout
  *
- *   - `AUTOSIGNOUT_MS` ends the session after a period of inactivity, so a phone
- *     left on a bench does not stay signed in indefinitely. This is enforced in
- *     `touchSession`/`enforceIdleTimeout` rather than by Supabase, which has no
- *     idle concept of its own.
+ * There was one — twelve hours, cleared on load and on return to the foreground.
+ * It was removed deliberately on 2026-07-29, and this is the argument, because
+ * it looks like a security feature being dropped for convenience.
+ *
+ * Signing in is the one operation in this app that requires a network. An idle
+ * timeout therefore does not merely ask for a password; it asks for a password
+ * at a moment nobody chose, which on a phone that spent the night in a
+ * greenhouse office and is now at a bench with no signal means the day cannot be
+ * worked at all. The timeout fires on the schedule of the clock and the remedy
+ * is only available on the schedule of the signal, and those two are unrelated.
+ * A grower who cannot capture is not a grower who captures carefully; the
+ * measurements simply do not get taken.
+ *
+ * Against that, the thing the timeout defended: a phone left unattended and
+ * still signed in. On this deployment each grower carries their own device, so
+ * the person holding the phone is the person the token belongs to and captures
+ * are attributed correctly whether or not a timeout ever fires. The defence was
+ * against a threat this deployment does not have, at the cost of a failure mode
+ * it does.
+ *
+ * **If phones are ever shared between growers, reinstate it.** The reasoning
+ * above inverts completely: a stale session on a shared device stamps
+ * `created_by` with the wrong person on every capture, and a wrongly attributed
+ * measurement is exactly the silent kind of wrong this project refuses to
+ * produce. The condition to watch for is a second operator, not a date.
+ *
+ * What remains, given the constraint:
+ *
  *   - The anon key grants nothing on its own. Every table is behind RLS keyed on
  *     the caller's organisation, proven by the tenant-isolation tests in
  *     `tools/pg_harness`, so a lifted token is scoped to one org's data rather
  *     than to the database.
  *   - Sign-in is per-operator, so the token identifies a person and every
  *     capture carries `created_by`. A misused session is attributable.
+ *   - Sign-out is explicit and always available in Settings, and it warns first
+ *     if the queue is not empty.
  *
  * That is mitigation, not equivalence. If the operation ever handles data where
  * a lifted token is unacceptable, the answer is the native app, not a better web
@@ -35,6 +60,48 @@
  * expired session, because a device can be offline for longer than the refresh
  * window. Sync failures caused by an expired token must surface as "sign in
  * again", not as rows silently rotting in the outbox.
+ *
+ * ## What can still end a session, now that this app does not
+ *
+ * Removing the timeout only removes OUR reason. Four others remain, and the
+ * grower experiences all of them as the same thing — a password prompt on a
+ * phone that may have no signal — so they are listed together.
+ *
+ *   1. **Supabase session settings.** Both "time-box user sessions" and
+ *      "inactivity timeout" are unset on this project, which is the default: a
+ *      session lasts indefinitely and a user may hold any number of them. They
+ *      are paid-plan controls and this project is on the free tier, so they
+ *      cannot be switched on by accident. If the project is ever upgraded,
+ *      leaving them unset is a decision, not an omission — turning either on
+ *      re-creates exactly the failure this file argues against, only server-side
+ *      where the app cannot see it coming.
+ *
+ *   2. **Refresh tokens.** The access token expires hourly; the refresh token
+ *      does not expire at all, but is single-use. A refresh whose response is
+ *      lost — greenhouse wifi answering just slowly enough — spends the token
+ *      without the phone storing the replacement. Supabase's reuse interval
+ *      exists for precisely that and lets the same token be presented again for
+ *      a short window, which is why it is left at the default rather than
+ *      tightened.
+ *
+ *   3. **iOS storage eviction.** WebKit clears script-writable storage —
+ *      localStorage, IndexedDB, service worker registrations — after seven days
+ *      without interaction, which would take the session AND the admission
+ *      marker with it. Home-screen web apps are exempt: they are not Safari and
+ *      keep their own use counter, reset by opening the app. **So "installed to
+ *      the home screen" is not a nicety here, it is what makes an indefinite
+ *      session actually indefinite on iPhone.** A grower using this from a
+ *      Safari tab gets signed out weekly and there is nothing this app can do
+ *      about it. Whether OPFS — where the captures live — is covered by the same
+ *      seven days is NOT documented by WebKit either way; the policy is written
+ *      as "all script-writable storage" and enumerates IndexedDB, the Cache API
+ *      and service worker registrations without mentioning OPFS. Assume it is
+ *      covered until proven otherwise, because the failure it would produce is
+ *      an unsent day of captures deleted without a message. That assumption
+ *      costs nothing: the remedy is the same home-screen install.
+ *
+ *   4. **The grower tapping Sign out.** Which is the point, and is warned about
+ *      first if the queue is not empty.
  */
 
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
@@ -192,55 +259,26 @@ export async function isAdmitted(): Promise<boolean> {
   return admittedOperatorId() === uid;
 }
 
-// -------------------------------------------------------------- idle timeout
-
-/** Twelve hours: longer than a shift, shorter than a phone left in a drawer. */
-export const AUTOSIGNOUT_MS = 12 * 60 * 60 * 1000;
-
-const LAST_ACTIVE_KEY = 'orchid.lastActive';
-
-export function touchSession(): void {
-  try {
-    localStorage.setItem(LAST_ACTIVE_KEY, String(Date.now()));
-  } catch {
-    // Private browsing, or storage revoked mid-session. The timeout stops
-    // working, which is only dangerous if it is silent — `storageAvailable()`
-    // refuses to start the app when storage is unusable, so reaching here means
-    // it was lost after startup and the next launch will be blocked.
-  }
-}
+// ------------------------------------------------------------- stale marker
 
 /**
- * Sign out if the app has not been touched for AUTOSIGNOUT_MS. Returns true if
- * it signed out, so the shell can route to the sign-in screen.
+ * Remove the last-active timestamp written by the idle timeout that used to
+ * live here.
  *
- * Called on load and on every return to the foreground rather than on a timer:
- * a timer does not run while the tab is discarded, which is exactly the
- * situation this is defending against.
+ * Kept, briefly, rather than dropped: every device that has run a previous
+ * build carries `orchid.lastActive` in localStorage, and a key nothing reads is
+ * a key someone will later find and reason about. Clearing it on load makes the
+ * absence of the timeout observable in the storage inspector rather than
+ * something to be inferred from the source.
+ *
+ * Safe to delete once every device in use has launched a build dated after
+ * 2026-07-29.
  */
-export async function enforceIdleTimeout(): Promise<boolean> {
-  let last: number;
+export function clearLegacyIdleMarker(): void {
   try {
-    last = Number(localStorage.getItem(LAST_ACTIVE_KEY) ?? 0);
+    localStorage.removeItem('orchid.lastActive');
   } catch {
-    return false;
+    // Storage unavailable. `storageAvailable()` already refuses to start the
+    // app in that case, so there is nothing to add here.
   }
-  // A missing marker is treated as fresh, not as stale. Signing a grower out
-  // because the first-ever launch has no timestamp would be a bug that only
-  // ever hits new devices, on their first morning.
-  if (!last || Date.now() - last < AUTOSIGNOUT_MS) {
-    touchSession();
-    return false;
-  }
-  // Admission is cleared BEFORE the network call. `signOut` reaches the server
-  // to revoke the token and can fail on a phone with no signal; if the marker
-  // were cleared afterwards, an idle timeout in a greenhouse would leave the
-  // phone admitted. Clearing first means the worst case is a token that is
-  // still valid on the server but unusable here, which is the safe direction.
-  clearAdmission();
-  // `scope: 'local'` — see `signOut` in auth.ts. A timeout on one phone must
-  // not sign the same operator out of the office laptop they left mid-review.
-  await supabase.auth.signOut({ scope: 'local' });
-  touchSession();
-  return true;
 }
